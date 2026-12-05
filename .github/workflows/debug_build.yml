@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - 'github-releases/**'
+      - 'codex/avicennasis-apk'
   pull_request:
     branches:
       - master
