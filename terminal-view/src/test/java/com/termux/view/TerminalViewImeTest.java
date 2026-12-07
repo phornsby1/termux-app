@@ -1,6 +1,7 @@
 package com.termux.view;
 
 import android.graphics.Typeface;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -17,6 +18,9 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import java.util.concurrent.TimeUnit;
+import static org.robolectric.Shadows.shadowOf;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.lang.reflect.Proxy;
@@ -27,6 +31,7 @@ import static org.junit.Assert.*;
 /** Replays the real TerminalView -> TerminalSession UTF-8 queue path without starting a PTY. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {23, 36}, manifest = Config.NONE)
+@LooperMode(LooperMode.Mode.PAUSED)
 public class TerminalViewImeTest {
 
     static class Client implements TerminalViewClient {
@@ -318,5 +323,134 @@ public class TerminalViewImeTest {
         connection.finishComposingText();
         view.finishImeInput();
         assertEquals("a\uFFFDx\uFFFD", output(session));
+    }
+
+    private void idle(long millis) {
+        shadowOf(Looper.getMainLooper()).idleFor(millis, TimeUnit.MILLISECONDS);
+    }
+
+    @Test
+    public void singleComposingCharacterTimesOutAndRejectsLateCommit() {
+        InputConnection c = predictive();
+        c.setComposingText("c", 1);
+        idle(99);
+        assertEquals("", output(session));
+        idle(1);
+        assertEquals("c", output(session));
+        assertFalse(c.commitText("c", 1));
+        idle(200);
+        assertEquals("", output(session));
+    }
+
+    @Test
+    public void committedSingleCharacterAlsoTimesOut() {
+        InputConnection c = predictive();
+        c.commitText("c", 1);
+        c.finishComposingText();
+        idle(100);
+        assertEquals("c", output(session));
+    }
+
+    @Test
+    public void growingWordStaysCorrectableAndKeyboardSpacesArePreserved() {
+        InputConnection c = predictive();
+        c.setComposingText("h", 1);
+        idle(75);
+        c.setComposingText("hellp", 1);
+        idle(1000);
+        assertEquals("", output(session));
+        c.commitText("hello", 1);
+        c.finishComposingText();
+        idle(1000);
+        assertEquals("", output(session));
+        c.commitText(" ", 1);
+        c.setComposingText("world", 1);
+        idle(1000);
+        assertEquals("hello ", output(session));
+        c.commitText("world ", 1);
+        assertEquals("world ", output(session));
+        assertTrue(c.setComposingText("next", 1));
+    }
+
+    @Test
+    public void editingSingleCharacterRestartsDeadlineAndDeletionCancelsIt() {
+        InputConnection c = predictive();
+        c.setComposingText("c", 1);
+        idle(75);
+        c.setComposingText("d", 1);
+        idle(99);
+        assertEquals("", output(session));
+        idle(1);
+        assertEquals("d", output(session));
+        c = predictive();
+        c.setComposingText("x", 1);
+        c.deleteSurroundingText(1, 0);
+        idle(200);
+        assertEquals("", output(session));
+    }
+
+    @Test
+    public void batchEditSuspendsTimeoutUntilReplacementCompletes() {
+        InputConnection c = predictive();
+        c.setComposingText("c", 1);
+        idle(75);
+        c.beginBatchEdit();
+        idle(200);
+        assertEquals("", output(session));
+        c.setComposingText("corrected", 1);
+        c.endBatchEdit();
+        idle(200);
+        assertEquals("", output(session));
+        c.commitText("corrected ", 1);
+        assertEquals("corrected ", output(session));
+    }
+
+    @Test
+    public void bindingProbeSharesOneTimerAndBatchCancellation() {
+        InputConnection old = predictive();
+        old.setComposingText("c", 1);
+        InputConnection probe = view.onCreateInputConnection(new EditorInfo());
+        old.beginBatchEdit();
+        idle(200);
+        assertEquals("", output(session));
+        old.setComposingText("d", 1);
+        old.endBatchEdit();
+        idle(100);
+        assertEquals("d", output(session));
+        assertFalse(old.commitText("late", 1));
+        assertFalse(probe.commitText("late", 1));
+    }
+
+    @Test
+    public void newBindingRetainsTimerWhenOldBindingCloses() {
+        InputConnection old = predictive();
+        old.setComposingText("c", 1);
+        idle(50);
+        InputConnection fresh = view.onCreateInputConnection(new EditorInfo());
+        ((TerminalInputConnection) old).closeConnection();
+        idle(50);
+        assertEquals("c", output(session));
+        assertFalse(fresh.commitText("late", 1));
+    }
+
+    @Test
+    public void sessionSwitchFlushesOnceToOldSessionAndCancelsTimer() {
+        InputConnection old = predictive();
+        old.setComposingText("c", 1);
+        TerminalSession next = newSession();
+        view.attachSession(next);
+        view.mEmulator = next.getEmulator();
+        assertEquals("c", output(session));
+        idle(200);
+        assertEquals("", output(session));
+        assertEquals("", output(next));
+    }
+
+    @Test
+    public void supplementaryCharacterIsOneCodePoint() {
+        InputConnection c = predictive();
+        c.setComposingText("\uD83D\uDE00", 1);
+        idle(100);
+        assertEquals("\uD83D\uDE00", output(session));
     }
 }

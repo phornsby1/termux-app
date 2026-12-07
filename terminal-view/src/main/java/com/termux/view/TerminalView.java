@@ -67,6 +67,9 @@ public final class TerminalView extends View {
     private boolean mWritingImeDraft;
     private boolean mLastImeSuggestionsEnabled;
     private boolean mImeRestartPending;
+    private static final long SINGLE_CHARACTER_IDLE_MS = 100;
+    private final Handler mImeIdleHandler = new Handler(Looper.getMainLooper());
+    private Runnable mImeIdleCommit;
 
     private TextSelectionCursorController mTextSelectionCursorController;
 
@@ -372,7 +375,13 @@ public final class TerminalView extends View {
                 }
 
                 @Override
+                public void onBatchEditStarted() {
+                    cancelImeIdleCommit();
+                }
+
+                @Override
                 public void onStateChanged() {
+                    scheduleImeIdleCommit();
                     if (mPredictiveInputConnection == null) return;
                     Editable draft = mPredictiveInputConnection.getEditable();
                     InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -563,11 +572,41 @@ public final class TerminalView extends View {
     }
 
     private void closePredictiveInputConnection() {
+        cancelImeIdleCommit();
         if (mPredictiveInputConnection == null) return;
         mPredictiveInputConnection.closeConnection();
         mImeInputGeneration++;
         mPredictiveInputConnection = null;
         invalidate();
+    }
+
+    private void cancelImeIdleCommit() {
+        if (mImeIdleCommit != null) {
+            mImeIdleHandler.removeCallbacks(mImeIdleCommit);
+            mImeIdleCommit = null;
+        }
+    }
+
+    private boolean hasSingleCharacterDraft() {
+        if (mPredictiveInputConnection == null || !mPredictiveInputConnection.isActive()) return false;
+        Editable draft = mPredictiveInputConnection.getEditable();
+        return Character.codePointCount(draft, 0, draft.length()) == 1;
+    }
+
+    /** One timer per view, including connections sharing a draft during Android binding probes. */
+    private void scheduleImeIdleCommit() {
+        cancelImeIdleCommit();
+        if (!hasSingleCharacterDraft()) return;
+        int generation = mImeInputGeneration;
+        TerminalSession session = mTermSession;
+        mImeIdleCommit = () -> {
+            mImeIdleCommit = null;
+            if (generation != mImeInputGeneration || session != mTermSession) return;
+            if (!shouldEnableImeSuggestions() || !hasSingleCharacterDraft()) return;
+            // Retire all bindings and reset the keyboard, so a late commit cannot repeat the letter.
+            finishImeInput();
+        };
+        mImeIdleHandler.postDelayed(mImeIdleCommit, SINGLE_CHARACTER_IDLE_MS);
     }
 
     private void requestImeRestart() {

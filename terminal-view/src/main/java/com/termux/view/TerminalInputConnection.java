@@ -31,6 +31,7 @@ class TerminalInputConnection extends BaseInputConnection {
         void writeText(CharSequence text, boolean applyModifiers);
         boolean sendKeyEvent(KeyEvent event);
         void onStateChanged();
+        default void onBatchEditStarted() {}
         void restartInput();
     }
 
@@ -85,6 +86,7 @@ class TerminalInputConnection extends BaseInputConnection {
     @Override
     public boolean beginBatchEdit() {
         if (!isActive()) return false;
+        mTarget.onBatchEditStarted();
         mBatchDepth++;
         return true;
     }

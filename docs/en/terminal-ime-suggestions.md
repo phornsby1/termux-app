@@ -35,6 +35,15 @@ arrows, custom layouts, multiple rows, popups, macros, and keyboard toggle. This
 mode does not switch to the toolbar's separate text-input page. Keep Gboard's
 own “Show suggestion strip” setting enabled.
 
+## Single-character idle timeout
+
+This build sends an unsent draft containing exactly one Unicode code point after
+100 ms without an edit. A second character cancels the timer, so multi-character
+words remain editable and keyboard-inserted spaces follow the normal path. Both
+composing and committed single-character drafts time out. Keyboard batch edits
+suspend the timer until the batch ends. One-letter words and partially composed
+characters also time out; pause-sensitive CJK input may prefer ordinary mode.
+
 ## How input behaves
 
 The terminal screen is not an editable Android document. Predictive mode gives

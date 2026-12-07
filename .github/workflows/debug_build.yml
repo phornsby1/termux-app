@@ -22,11 +22,15 @@ jobs:
       - name: Clone repository
         uses: actions/checkout@v6
 
-      - name: Setup java 17
+      - name: Setup java 21
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
+
+      - name: Test terminal input
+        if: matrix.package_variant == 'apt-android-7'
+        run: ./gradlew :terminal-view:testDebugUnitTest :terminal-view:testReleaseUnitTest
 
       - name: Build APKs
         shell: bash {0}
